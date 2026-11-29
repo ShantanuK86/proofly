@@ -1,7 +1,10 @@
 import uuid
+import csv
+import io
 from datetime import datetime, timezone, date
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, or_, func
 
@@ -169,6 +172,59 @@ async def list_testimonials(
     query = query.order_by(Testimonial.submitted_at.desc())
     results = (await db.execute(query)).scalars().all()
     return [TestimonialResponse.model_validate(t) for t in results]
+
+
+@router.get("/testimonials/export/csv")
+async def export_testimonials_csv(
+    ctx: OrganizationContext = Depends(get_current_org_context),
+    db: AsyncSession = Depends(get_db),
+):
+    query = (
+        select(Testimonial)
+        .where(
+            Testimonial.organization_id == ctx.organization_id,
+            Testimonial.deleted_at.is_(None),
+        )
+        .order_by(Testimonial.submitted_at.desc())
+    )
+    results = (await db.execute(query)).scalars().all()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "ID",
+        "Customer Name",
+        "Customer Email",
+        "Customer Role",
+        "Rating",
+        "Testimonial Content",
+        "Status",
+        "Publish Consent",
+        "Submitted At",
+        "Reviewed At",
+    ])
+
+    for t in results:
+        writer.writerow([
+            str(t.id),
+            t.customer_name,
+            t.customer_email or "",
+            t.customer_role or "",
+            t.rating,
+            t.content,
+            t.status,
+            "Yes" if t.publish_consent else "No",
+            t.submitted_at.isoformat() if t.submitted_at else "",
+            t.reviewed_at.isoformat() if t.reviewed_at else "",
+        ])
+
+    output.seek(0)
+    filename = f"{ctx.organization.slug}-testimonials.csv"
+    return StreamingResponse(
+        io.BytesIO(output.getvalue().encode("utf-8")),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/testimonials/{testimonial_id}", response_model=TestimonialResponse)

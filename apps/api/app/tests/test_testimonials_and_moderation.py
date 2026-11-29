@@ -162,3 +162,35 @@ async def test_soft_delete_testimonial(client: AsyncClient, create_test_token):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert len(list_res.json()) == 0
+
+
+@pytest.mark.asyncio
+async def test_export_testimonials_csv(client: AsyncClient, create_test_token):
+    token = create_test_token(user_id=uuid.uuid4(), email="csv@example.com")
+    await client.post(
+        "/api/v1/organizations",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"name": "CSV Export Co", "slug": "csv-export-co"},
+    )
+
+    await client.post(
+        "/api/v1/public/collection-pages/csv-export-co/testimonials",
+        json={
+            "customer_name": "CSV Reviewer",
+            "customer_email": "reviewer@csv.com",
+            "customer_role": "Analyst",
+            "rating": 5,
+            "content": "Excellent exportable testimonial.",
+            "publish_consent": True,
+        },
+    )
+
+    csv_res = await client.get(
+        "/api/v1/testimonials/export/csv",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert csv_res.status_code == 200
+    assert csv_res.headers["content-type"].startswith("text/csv")
+    content_text = csv_res.text
+    assert "Customer Name,Customer Email" in content_text
+    assert "CSV Reviewer,reviewer@csv.com,Analyst,5,Excellent exportable testimonial.,PENDING" in content_text
